@@ -1,5 +1,7 @@
 # PhoneBox for iOS (experimental)
 
+Fork-specific options, device checks and signing notes are in [IOS-DE.md](../../IOS-DE.md).
+
 An initial iOS companion app for PhoneBox. It pairs with the same desktop agent as the Android app and shows
 the same web panel, inside a SwiftUI shell and a `WKWebView`.
 
@@ -178,13 +180,10 @@ for each attached USB device when the pool has room, and favors the last working
   3 s for a free pipe, then fails rather than being retried, so a command is never sent twice.
 - **The agent lists a cable connection as Wi-Fi**, because USB reuses its Wi-Fi listener; the iOS app's own
   options sheet shows the real USB state.
-- **No live event stream.** The panel falls back to polling (`/agent/api/state`), so updates are slower than
-  the Android stream, and features that rely on the stream (some spectrums, push events) update less often.
-- **Android bridge compatibility is selective.** The iOS panel exposes the app version, system 12/24-hour preference,
-  paired-computer switching, trackpad input and the phone's own battery (level and charging; iOS reports no
-  temperature or charger type) through a keyed native bridge. Features without exact public iOS equivalents remain
-  unavailable: light/proximity sensors, screen brightness, dictation, haptics, notification buzz, volume-key page flipping, screen pinning, home-screen role, forced orientation and
-  Wake-on-LAN.
+- The native SSE client uses pinned TLS and falls back to panel polling. iOS suspends the connection in the background.
+- Haptics use system feedback instead of arbitrary Android vibration patterns. Dictation requires local speech support.
+- Wake-on-LAN uses manual MAC entry and Wi-Fi unicast. It cannot reach a PC whose address is no longer resolvable on the LAN.
+- Android volume-key remapping, ambient light readings, screen pinning and home-screen replacement are unavailable.
 - **On iOS 15 widgets don't scale fully.** Safari 15 has no container queries or container units (they came in
   Safari 16), so, as on an Android WebView older than Chrome 105, small widgets keep details they would hide and
   some sizes don't follow the widget. The panel itself runs: keep its code free of syntax Safari 15 rejects, such
