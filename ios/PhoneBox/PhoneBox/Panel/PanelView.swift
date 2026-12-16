@@ -127,6 +127,9 @@ struct PanelView: UIViewRepresentable {
             live = Task { [client, weak webView] in
                 await client.stream { [weak webView] name, data in
                     guard !Task.isCancelled, let webView else { return }
+                    #if PHONEBOX_WIDGETS
+                    if #available(iOS 16.2, *), name == "state" { PanelActivity.sample(data) }
+                    #endif
                     _ = try? await webView.callAsyncJavaScript(
                         "window.onAgentStream?.(kind, payload); return true;",
                         arguments: ["kind": name, "payload": data], in: nil, in: .page)
@@ -135,6 +138,9 @@ struct PanelView: UIViewRepresentable {
         }
 
         func shutdown() {
+            #if PHONEBOX_WIDGETS
+            if #available(iOS 16.2, *) { PanelActivity.end() }
+            #endif
             live?.cancel()
             observers.forEach { NotificationCenter.default.removeObserver($0) }
             observers.removeAll()

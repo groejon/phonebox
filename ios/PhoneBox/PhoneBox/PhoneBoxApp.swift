@@ -11,6 +11,7 @@ struct PhoneBoxApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Color(red: 1.0, green: 0.62, blue: 0.24))
                 .onOpenURL { url in
+                    if url.scheme == "phonebox", url.host == "panel" { return }
                     if url.scheme == "phonebox", url.host == "show" {
                         pairing.choose(url.lastPathComponent)
                     } else { pairing.open(url) }

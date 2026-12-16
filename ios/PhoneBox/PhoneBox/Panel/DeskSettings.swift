@@ -8,11 +8,20 @@ struct DeskSettings: View {
     @AppStorage("disableDictation") private var disableSpeech = false
     @AppStorage("keepAwake") private var keepAwake = false
     @AppStorage("shiftPanel") private var shift = false
+    #if PHONEBOX_WIDGETS
+    @AppStorage("liveStats") private var liveStats = false
+    #endif
     @State private var mac = ""
     @State private var sent = false
 
     var body: some View {
         Section("Desk panel") {
+            #if PHONEBOX_WIDGETS
+            if #available(iOS 16.2, *) {
+                Toggle("Show CPU and RAM on Lock Screen", isOn: $liveStats)
+                    .onChange(of: liveStats) { if !$0 { PanelActivity.end() } }
+            }
+            #endif
             Toggle("Keep screen awake", isOn: $keepAwake)
             Toggle("OLED pixel shift", isOn: $shift)
             Toggle("Mute haptics", isOn: $mute)

@@ -1,0 +1,41 @@
+# Optional XcodeGen overlay. Set IOS_BUNDLE_ID for signed builds.
+include:
+  - project.yml
+targets:
+  PhoneBox:
+    sources:
+      - Extras/Shared
+      - Extras/App
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${IOS_BUNDLE_ID}
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) PHONEBOX_WIDGETS"
+    info:
+      properties:
+        NSSupportsLiveActivities: true
+    dependencies:
+      - target: PanelWidget
+        embed: true
+  PanelWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - Extras/Shared
+      - Extras/Widget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${IOS_BUNDLE_ID}.widget
+        SWIFT_VERSION: "5.0"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.1.0"
+    info:
+      path: Support/PanelWidget.plist
+      properties:
+        CFBundleDisplayName: PhoneBox Panel
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

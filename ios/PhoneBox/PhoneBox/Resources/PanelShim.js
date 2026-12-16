@@ -113,7 +113,7 @@
   }
 
   var utterance = 0, recentTap = false;
-  window.addEventListener('click', function (e) {
+  window.addEventListener?.('click', function (e) {
     if (e.isTrusted) {
       recentTap = true;
       setTimeout(function () { recentTap = false; }, 0);
@@ -133,7 +133,7 @@
       },
       canListen: function (key) { return bridgeAllowed(key); },
       listen: function (key, language, offline) {
-        if (!bridgeAllowed(key) || !navigator.userActivation?.isActive && !recentTap) return 0;
+        if (!bridgeAllowed(key) || !window.navigator?.userActivation?.isActive && !recentTap) return 0;
         recentTap = false;
         nativeMessage('listen', { id: ++utterance, language: language, offline: offline });
         return utterance;

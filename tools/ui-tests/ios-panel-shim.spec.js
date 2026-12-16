@@ -113,3 +113,24 @@ test('iOS trackpad bridge bounds work for pathological samples', async () => {
   expect(messages.reduce((sum, { dx }) => sum + dx, 0)).toBe(10000);
   expect(messages.reduce((sum, { dy }) => sum + dy, 0)).toBe(-10000);
 });
+
+test('iOS checks the bridge key, finite brightness and user activation before recording', () => {
+  const { window } = panelBridge();
+  const messages = [];
+  window.webkit.messageHandlers.phoneboxNative.postMessage = msg => messages.push(msg);
+  const a = window.Android;
+  a.haptic('x');
+  a.setBrightness('test-key', NaN);
+  expect(a.listen('test-key', 'de-DE', true)).toBe(0);
+  expect(messages).toHaveLength(0);
+  a.haptic('test-key');
+  a.buzz('test-key', '0,70');
+  a.setBrightness('test-key', -1);
+  window.navigator = { userActivation: { isActive: true } };
+  const id = a.listen('test-key', 'de-DE', true);
+  expect(id).toBeGreaterThan(0);
+  a.stopListening('test-key', id);
+  a.cancelListening('test-key', id);
+  expect(messages.map(m => m.method)).toEqual(['haptic','buzz','brightness','listen','stop','cancel']);
+  expect(messages.at(-1).id).toBe(id);
+});

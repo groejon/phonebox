@@ -67,3 +67,17 @@ jobs:
         with:
           name: phonebox-ios-simulator
           path: ios/PhoneBox/build/Build/Products/Debug-iphonesimulator/PhoneBox.app
+
+      - name: Check optional WidgetKit and ActivityKit build
+        working-directory: ios/PhoneBox
+        env:
+          IOS_BUNDLE_ID: net.oxog.phonebox.ios
+        run: |
+          set -eu
+          xcodegen generate --spec widgets.yml
+          xcodebuild -project PhoneBox.xcodeproj -scheme PhoneBox -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-widgets \
+            CODE_SIGNING_ALLOWED=NO build
+          app=build-widgets/Build/Products/Debug-iphonesimulator/PhoneBox.app
+          test -f "$app/PlugIns/PanelWidget.appex/PanelWidget"
+          test -f "$app/www/index.html"
