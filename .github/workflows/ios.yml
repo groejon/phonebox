@@ -18,6 +18,13 @@ permissions:
   contents: read
 
 jobs:
+  protocol:
+    name: Swift protocol tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: swift test --package-path ios/PhoneBox/PhoneBoxKit
   simulator:
     name: iOS Simulator build
     runs-on: macos-15
