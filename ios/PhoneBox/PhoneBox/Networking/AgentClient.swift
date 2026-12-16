@@ -215,3 +215,55 @@ final class AgentClient {
         pinned.invalidate()
     }
 }
+
+extension AgentClient {
+    // Separate session: a live response must not occupy the ordinary request pool.
+    func stream(deliver: @escaping @MainActor (String, String) async -> Void) async {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 300
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        let session = URLSession(configuration: config,
+            delegate: PinnedTrustDelegate(pin: computer.fingerprint), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        var delay: UInt64 = 1
+        while !Task.isCancelled {
+            for endpoint in endpoints {
+                guard !Task.isCancelled else { return }
+                guard let url = URL(string: "https://\(endpoint.host):\(endpoint.port)/api/stream") else { continue }
+                var request = URLRequest(url: url)
+                identify(&request, token: computer.token)
+                request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                var opened = false
+                do {
+                    let (bytes, response) = try await session.bytes(for: request)
+                    defer { bytes.task.cancel() }
+                    guard (response as? HTTPURLResponse)?.statusCode == 200,
+                          response.mimeType == "text/event-stream" else { continue }
+                    var parser = StreamFrame()
+                    for try await byte in bytes {
+                        if let (name, data) = try parser.read(byte) {
+                            try Task.checkCancellation()
+                            if !opened {
+                                opened = true
+                                await deliver("open", "")
+                            }
+                            if name == "state" {
+                                activeAnswered()
+                                delay = 1
+                            }
+                            await deliver(name, data)
+                        }
+                    }
+                } catch { /* The panel polls while disconnected. */ }
+                if opened {
+                    await deliver("close", "")
+                    break
+                }
+            }
+            do { try await Task.sleep(nanoseconds: delay * 1_000_000_000) } catch { return }
+            delay = min(delay * 2, 30)
+        }
+    }
+}

@@ -118,6 +118,7 @@ final class PairingStore: ObservableObject {
     /// Forgets several computers at once (one Keychain write). Nothing changes when the write fails: the error is
     /// shown and the computers stay paired, rather than coming back after the next launch.
     func forget(_ ids: Set<String>) {
+        for id in ids { UserDefaults.standard.removeObject(forKey: "wake." + id) }
         let next = computers.filter { !ids.contains($0.id) }
         guard next.count != computers.count else { return }
         do {

@@ -112,6 +112,13 @@
     });
   }
 
+  var utterance = 0, recentTap = false;
+  window.addEventListener('click', function (e) {
+    if (e.isTrusted) {
+      recentTap = true;
+      setTimeout(function () { recentTap = false; }, 0);
+    }
+  }, true);
   if (window.__phoneboxIOS === true && typeof window.Android === 'undefined') {
     window.Android = {
       pcs: function (key) { return bridgeAllowed(key) ? JSON.stringify(bridgeState.pcs || []) : '[]'; },
@@ -119,6 +126,20 @@
         if (bridgeAllowed(key) && typeof id === 'string') nativeMessage('selectPc', { id: id });
       },
       trackpad: trackpad,
+      haptic: function (key) { if (bridgeAllowed(key)) nativeMessage('haptic'); },
+      buzz: function (key) { if (bridgeAllowed(key)) nativeMessage('buzz'); },
+      setBrightness: function (key, value) {
+        if (bridgeAllowed(key) && Number.isFinite(value)) nativeMessage('brightness', { value: value });
+      },
+      canListen: function (key) { return bridgeAllowed(key); },
+      listen: function (key, language, offline) {
+        if (!bridgeAllowed(key) || !navigator.userActivation?.isActive && !recentTap) return 0;
+        recentTap = false;
+        nativeMessage('listen', { id: ++utterance, language: language, offline: offline });
+        return utterance;
+      },
+      stopListening: function (key, id) { if (bridgeAllowed(key)) nativeMessage('stop', { id: id }); },
+      cancelListening: function (key, id) { if (bridgeAllowed(key)) nativeMessage('cancel', { id: id }); },
       // Kept current by PhoneBattery.swift: level and plugged only (iOS has no temperature or charger type).
       battery: function (key) {
         return bridgeAllowed(key) && bridgeState.battery ? JSON.stringify(bridgeState.battery) : '{}';

@@ -50,10 +50,27 @@ private final class USBStatus: ObservableObject {
 private struct PanelScreen: View {
     let computer: PairedComputer
     @EnvironmentObject private var pairing: PairingStore
+    @AppStorage("keepAwake") private var keepAwake = false
+    @AppStorage("shiftPanel") private var shift = false
+    @Environment(\.scenePhase) private var phase
     @State private var showingOptions = false
     @StateObject private var usbStatus = USBStatus()
 
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let step = Int(context.date.timeIntervalSince1970 / 60) % 9
+            content
+                .padding(shift ? 2 : 0)
+                .offset(x: shift ? CGFloat(step % 3 - 1) * 2 : 0,
+                        y: shift ? CGFloat(step / 3 - 1) * 2 : 0)
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = keepAwake && phase == .active }
+        .onChange(of: keepAwake) { UIApplication.shared.isIdleTimerDisabled = $0 && phase == .active }
+        .onChange(of: phase) { UIApplication.shared.isIdleTimerDisabled = keepAwake && $0 == .active }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer(minLength: 0)
@@ -175,6 +192,7 @@ private struct ComputerOptionsView: View {
                 } footer: {
                     Text("Tap a computer to show it. When it hasn't answered for 30 seconds, PhoneBox shows another paired computer that answers, and goes back to yours once it answers again. Pair each operating system of a dual-boot PC once (Windows and macOS run separate agents), and the panel follows whichever is running.")
                 }
+                DeskSettings(computer: computer).id(computer.id)
                 Section("This computer") {
                     InfoRow("Name", value: computer.name)
                     InfoRow("Addresses", value: computer.hosts.joined(separator: ", "))

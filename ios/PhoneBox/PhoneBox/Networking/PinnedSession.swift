@@ -8,7 +8,7 @@ import CryptoKit
 /// CA checks can never pass. Identity is the certificate from the pairing link: if the leaf certificate's
 /// SHA-256 does not match the pin, the connection is cancelled. There is no fallback to the system trust store
 /// and no host-name override that would accept another certificate.
-final class PinnedTrustDelegate: NSObject, URLSessionDelegate {
+final class PinnedTrustDelegate: NSObject, URLSessionTaskDelegate {
     private let pin: String
     private let lock = NSLock()
     private var mismatched = false
@@ -91,5 +91,14 @@ final class PinnedSession {
 
     func invalidate() {
         session.invalidateAndCancel()
+    }
+}
+
+extension PinnedTrustDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

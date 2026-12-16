@@ -49,6 +49,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        NSMicrophoneUsageDescription: PhoneBox records speech when you tap the dictation widget.
+        NSSpeechRecognitionUsageDescription: PhoneBox uses on-device recognition for dictation to your paired computer.
         NSCameraUsageDescription: PhoneBox scans the pairing QR code that your desktop agent shows.
         NSLocalNetworkUsageDescription: PhoneBox connects to your paired computer on the local network or Tailscale.
         ITSAppUsesNonExemptEncryption: false

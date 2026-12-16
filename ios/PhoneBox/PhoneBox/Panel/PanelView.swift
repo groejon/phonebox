@@ -31,7 +31,7 @@ struct PanelView: UIViewRepresentable {
         coordinator.shutdown()
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         private let client: AgentClient
         private let usb: USBLink
         private let schemeHandler: PanelSchemeHandler
@@ -118,7 +118,27 @@ struct PanelView: UIViewRepresentable {
             webView.load(URLRequest(url: url))
         }
 
+        private var live: Task<Void, Never>?
+        private var observers: [NSObjectProtocol] = []
+
+        private func startLive() {
+            live?.cancel()
+            guard let webView, UIApplication.shared.applicationState == .active else { return }
+            live = Task { [client, weak webView] in
+                await client.stream { [weak webView] name, data in
+                    guard !Task.isCancelled, let webView else { return }
+                    _ = try? await webView.callAsyncJavaScript(
+                        "window.onAgentStream?.(kind, payload); return true;",
+                        arguments: ["kind": name, "payload": data], in: nil, in: .page)
+                }
+            }
+        }
+
         func shutdown() {
+            live?.cancel()
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
+            observers.removeAll()
+            nativeBridge.pause()
             if let resumeObserver { NotificationCenter.default.removeObserver(resumeObserver) }
             resumeObserver = nil
             battery.stop()
@@ -177,6 +197,24 @@ struct PanelView: UIViewRepresentable {
         // panel was built: bring each new document up to date.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             pushBattery()
+            if observers.isEmpty {
+                let center = NotificationCenter.default
+                observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                    object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor in
+                        self?.live?.cancel()
+                        self?.nativeBridge.pause()
+                    }
+                })
+                observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification,
+                    object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor in
+                        self?.nativeBridge.resume()
+                        self?.startLive()
+                    }
+                })
+            }
+            startLive()
         }
 
         func webView(

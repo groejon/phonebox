@@ -2,7 +2,7 @@ name: ios
 
 on:
   push:
-    branches: [main]
+    branches: [main, ios-release]
     paths:
       - "ios/**"
       - "android/app/src/main/assets/www/**"
