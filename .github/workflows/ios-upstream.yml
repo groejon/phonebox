@@ -6,6 +6,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  issues: write
 concurrency: phonebox-upstream
 jobs:
   sync:
@@ -22,7 +23,20 @@ jobs:
           if [ "$ahead" = 0 ]; then exit 0; fi
           existing=$(gh api "$api/pulls?base=ios-release&head=ersinkoc:main&state=open" --jq length)
           if [ "$existing" = 0 ]; then
-            gh api "$api/pulls" -f base=ios-release -f head=ersinkoc:main \
+            if gh api "$api/pulls" -f base=ios-release -f head=ersinkoc:main \
               -f title="Review upstream PhoneBox changes for iOS" \
-              -f body="Check the panel, agent, workflows and iOS changes before merging. Run the simulator workflow manually if no checks start."
+              -f body="Check the panel, agent, workflows and iOS changes before merging. Run the simulator workflow manually if no checks start."; then exit 0; fi
+            # Forks commonly disallow PR creation by Actions. Keep one review reminder.
+            title="PhoneBox upstream update available"
+            url="https://github.com/$GITHUB_REPOSITORY/compare/ios-release...ersinkoc:phonebox:main?expand=1"
+            echo "[$title]($url)" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$(gh api "$api" --jq .has_issues)" = true ]; then
+              count=$(gh api "$api/issues?state=open&per_page=100" --jq '[.[] | select(.title=="PhoneBox upstream update available")] | length')
+              if [ "$count" = 0 ]; then
+                gh api "$api/issues" -f title="$title" -f body="Review the changes and [open a PR]($url). Close this reminder after merging."
+              fi
+            else
+              echo "::warning::Pull requests and issues unavailable. Review $url"
+              exit 1
+            fi
           fi
