@@ -1,0 +1,14 @@
+# XcodeGen overlay for the TestFlight build (.github/workflows/ios-testflight.yml).
+# It leaves project.yml as it is and only replaces what a signed upload from another
+# Apple Developer team needs: that team and a bundle identifier the team owns.
+#
+#   IOS_BUNDLE_ID=… APPLE_TEAM_ID=… xcodegen generate --spec testflight.yml
+include:
+  - project.yml
+
+targets:
+  PhoneBox:
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${IOS_BUNDLE_ID}
+        DEVELOPMENT_TEAM: ${APPLE_TEAM_ID}
