@@ -6,6 +6,7 @@ import { W, widgetDef, typeClass } from './registry.js';
 import './appearance.js';
 import { depthMotion } from './theme-depth.js';
 import { startBrowserPanel } from './browser.js';
+import { cardEditActive, cardEditCheck, cardEditRebuilt, exitCardEdit, startCardEdit } from './card-edit.js';
 import './tones.js';
 import { batteryReminder } from './battery-reminder.js';
 import { cached } from './widgets/helpers.js';
@@ -21,6 +22,7 @@ import './widgets/console.js';
 import './widgets/dictate.js';
 import './widgets/camera.js';
 import './widgets/spectrum.js';
+import './widgets/games.js';
 import './widgets/steam-library.js';
 import './widgets/lyrics.js';
 import './widgets/clipboard.js';
@@ -676,10 +678,21 @@ function toastInert(t) {
   if (document.activeElement === t) t.blur();
 }
 
+/** A computer notification's small picture: the agent sends a base64 PNG, drawn from a data URI so nothing is fetched.
+ *  Anything that isn't plain base64 of a plausible size is ignored (the note is shown without a picture). */
+export function notePic(b64, cls = 'n-pic') {
+  if (typeof b64 !== 'string' || b64.length < 40 || b64.length > 44_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return null;
+  const img = document.createElement('img');
+  img.className = cls;
+  img.alt = '';
+  img.src = 'data:image/png;base64,' + b64;
+  return img;
+}
+
 // `seconds` is how long the toast stays up (at least 1). Infinity keeps it until it is tapped or another toast replaces
 // it (the finished toast's "Until tapped", #1164): such a toast takes taps even without an `onTap`, and a tap on it with
 // nothing to open dismisses it. Any finite value keeps the timer every other caller has always had.
-export function toast(msg, kind = '', title = '', seconds = 2.6, onTap = null) {
+export function toast(msg, kind = '', title = '', seconds = 2.6, onTap = null, pic = null) {
   const t = $('toast');
   const sticky = seconds === Infinity;
   if (foldSummary) foldSummary();
@@ -688,7 +701,7 @@ export function toast(msg, kind = '', title = '', seconds = 2.6, onTap = null) {
   // keeps the bare text node, which is what its ellipsis was written for.
   const msgSpan = onTap
     ? h('span', 'tmsg-row', icon(ic, 'm'), h('span', 'tmsg', msg), icon('chevron-down', 'tchev'))
-    : h('span', null, icon(ic, 'm'), msg);
+    : h('span', null, pic || icon(ic, 'm'), msg);
   t.replaceChildren(...(title ? [h('b', null, rich(title)), msgSpan] : [msgSpan]));
   t.className = 'toast on ' + kind + (onTap || sticky ? ' tap' : '');
   // assigned rather than added, so the callers that pass no handler cannot inherit one from the toast before them;
@@ -1176,14 +1189,28 @@ export async function runShortcut(btn, id, hold = false) {
   setTimeout(() => btn.classList.remove('ok', 'err'), 900);
 }
 
+/** What goes in a key's icon box. With iconStyle "tile" a single emoji we have a line icon for becomes that icon on a
+ *  rounded tile in the key's colour (drawn here, so every platform shows the same); anything else (text, an emoji with no
+ *  line icon, several emoji) stays as `rich` draws it. */
+export function keyGlyph(s) {
+  const name = s.iconStyle === 'tile' ? emojiIcon(s.icon) : undefined;
+  if (!name) return s.icon ? rich(s.icon) : '•';
+  const tile = h('span', 'k-tilebg', icon(name));
+  tile.style.setProperty('--k', s.color || '#6b7280'); // the tile's own, so a cycle key's tile follows the face it shows
+  tile.style.setProperty('--k-fg', window.PhoneBoxTileFg ? window.PhoneBoxTileFg(s.color) : '#fff');
+  return tile;
+}
+const isTile = (g) => g instanceof Element && g.classList.contains('k-tilebg');
+
 const ICON_SIZES = new Set(['m', 'l', 'max']); // the agent only sends these; anything else is ignored, never a bad class token
 const ICON_SIZE_CLASSES = [...ICON_SIZES].map((z) => 'k-isz-' + z);
 
 /** A shortcut key. The Big button's options: with `cover`, a picture the user uploaded becomes the key's background
  *  instead of the centred icon; without `label`, the key shows no name (screen readers still get it). */
 export function keyButton(s, { cover = false, label = true } = {}) {
-  const icon = h('span', 'k-icon', s.icon ? rich(s.icon) : '•');
-  const b = h('button', 'key' + (s.toggle ? ' toggle' : '') + (s.cycle ? ' cycle' : '') + (label ? '' : ' k-nolabel'), icon, h('span', 'k-label', s.label));
+  const glyph = keyGlyph(s);
+  const icon = h('span', 'k-icon', glyph);
+  const b = h('button', 'key' + (isTile(glyph) ? ' k-tile' : '') + (s.toggle ? ' toggle' : '') + (s.cycle ? ' cycle' : '') + (label ? '' : ' k-nolabel'), icon, h('span', 'k-label', s.label));
   // The agent accepts a blank label, and a filled key hides its icon, so the id keeps the button named when no text
   // is shown; visible text names it otherwise.
   const name = String(s.label || '').trim();
@@ -1232,11 +1259,13 @@ export function setKeyFace(b, s, cover = false) {
   b._panelPictureAttempt = null;
   b.dataset.face = s.id === b.dataset.id ? '' : s.id;
   b.querySelectorAll('.k-bg, .k-shade').forEach((n) => n.remove());
-  b.classList.remove('k-cover', ...ICON_SIZE_CLASSES);
+  b.classList.remove('k-cover', 'k-tile', ...ICON_SIZE_CLASSES);
   if (ICON_SIZES.has(s.iconSize)) b.classList.add('k-isz-' + s.iconSize);
   const icon = b.querySelector('.k-icon');
   icon.classList.remove('k-icon-img', 'k-icon-up');
-  icon.replaceChildren(s.icon ? rich(s.icon) : '•');
+  const glyph = keyGlyph(s);
+  b.classList.toggle('k-tile', isTile(glyph));
+  icon.replaceChildren(glyph);
   b.querySelector('.k-label').textContent = s.label;
   // a key that had no visible name is named by its id; the name follows the face
   if (b.hasAttribute('aria-label')) b.setAttribute('aria-label', String(s.label || '').trim() || s.id);
@@ -1250,6 +1279,7 @@ function applyShortcutIcon(b, icon, id, rev, cover, upload) {
   // The WebView keeps decoded pictures by URL (#1346). The revision changes when settings replace or remove the picture.
   const url = `${API}/shortcuts/icon?id=${encodeURIComponent(id)}&v=${encodeURIComponent(String(rev))}`;
   loadPanelPicture(b, url, (img, asCover) => {
+    b.classList.remove('k-tile'); // a picture is not drawn on a tile: the key keeps its own colour (it stays if the picture fails)
     if (asCover) {
       img.className = 'k-bg';
       img.alt = '';
@@ -1661,7 +1691,10 @@ async function watchMedia(now = false, retry = false) {
 export let DEFAULT_AMBIENT = '45, 212, 191';
 export let artTint = true;
 export let currentArtColor = null;
-export const setArtColor = (c) => { currentArtColor = c; setAmbient(c); };
+export const setArtColor = (c, img = null) => { currentArtColor = c; currentArtImg = img; setAmbient(c); setAlbumArt(img); };
+/** A media widget is going away (destroy()): its cover stops colouring the page at Vivid and Immersive, after the wait
+ * for a next cover, so a rebuilt widget that brings it back first leaves no flash. Subtle's glow stays as it was. */
+export const releaseArt = (img) => { if (img && img === currentArtImg) { currentArtImg = null; setAlbumArt(null); } };
 export const hexToRgb = (hex) => { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return null; const n = parseInt(m[1], 16); return `${n >> 16}, ${(n >> 8) & 255}, ${n & 255}`; };
 
 export function averageColor(img) {
@@ -1685,6 +1718,238 @@ export function averageColor(img) {
 }
 export const setAmbient = (rgb) => document.documentElement.style.setProperty('--ambient', (artTint && rgb) || DEFAULT_AMBIENT);
 
+// ---------------------------------------------------------------- album art tint: Vivid and Immersive (#1802)
+// display.artTint, or a page's own appearance.artTint: off, subtle (the faint glow of the average colour above, as it
+// always was), vivid or immersive. These two take the cover's main colours: a small weighted k-means in OKLab (colourful
+// pixels count more, so a pink-and-yellow cover gives pink and yellow, not their muddy average), each colour kept at its
+// hue and moved in lightness until the theme's secondary text (--muted) keeps 4.5:1 on it, on the bare background and
+// through a card. CSS gradients blend in sRGB, which never makes a mix lighter than its lightest stop, so with light text
+// the bound holds everywhere; with dark text two overlapping glows of different hues can come out a little darker than
+// either, so that side keeps 4.7:1. Two layers crossfade on opacity; nothing moves once a fade is done, and nothing
+// fades with Reduce motion or on the night screen (style.css). E-ink draws no colours at all: gradients band there, so
+// Vivid and Immersive show as Subtle.
+export const tintLevel = (v) => (v === false || v === 'off' ? 'off' : v === 'vivid' || v === 'immersive' ? v : 'subtle');
+let displayTint = 'subtle';
+let currentArtImg = null;
+/** The tint of the page on screen: its own (Page appearance) or Display's; on e-ink never more than Subtle. */
+const shownTint = () => {
+  const own = pages[curPage]?.appearance?.artTint, level = own ? tintLevel(own) : displayTint;
+  return eInk && (level === 'vivid' || level === 'immersive') ? 'subtle' : level;
+};
+const TINT_GLOWS = [[20, 30, 44, 80], [86, 18, 40, 72], [66, 95, 42, 76], [3, 98, 34, 62]]; // x %, y %, width %, height %
+const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const toGamma = (c) => { c = Math.min(1, Math.max(0, c)); return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055; };
+function linearToOklab(r, g, b) {
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+function oklabToLinear(L, a, b) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+}
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const luminanceOf = ([r, g, b]) => 0.2126 * clamp01(r) + 0.7152 * clamp01(g) + 0.0722 * clamp01(b);
+const cssColour = (s) => {
+  const hex = /^#([0-9a-f]{6})$/i.exec(s.trim());
+  if (hex) { const n = parseInt(hex[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+  return (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+};
+/** What the colours must keep, from the theme: light secondary text wants them dark, dark text (white theme) light. */
+// Read once per theme (applyDisplay): reading styles right after a cover changes --ambient forced a style recalculation,
+// about 30 ms on a small phone.
+let tintBoundsOf = null;
+function tintBounds() {
+  if (tintBoundsOf) return tintBoundsOf;
+  const css = getComputedStyle(document.body); // themes set their colours on <body> (body[data-theme="white"] …)
+  const muted = luminanceOf(cssColour(css.getPropertyValue('--muted') || '#8a94a3').map((c) => toLinear(c / 255)));
+  const card = (css.getPropertyValue('--card-rgb') || '255, 255, 255').split(',').map((c) => Number(c) / 255);
+  const alpha = clamp01(Number.parseFloat(css.getPropertyValue('--card-alpha')) || 0);
+  const lightText = muted > 0.18;
+  // dark text gets a margin (4.7:1): two light glows of different hues mixed in sRGB can be a little darker than either
+  tintBoundsOf = { lightText, card, alpha, max: (muted + 0.05) / 4.5 - 0.05, min: (muted + 0.05) * 4.7 - 0.05 };
+  return tintBoundsOf;
+}
+const inGamut = (lin) => lin.every((c) => c >= -1e-4 && c <= 1 + 1e-4);
+/** True when the colour keeps the bound on the bare background and seen through a card (blended in sRGB). */
+function keepsBound(lin, b) {
+  const under = luminanceOf(lin.map((c, i) => toLinear(toGamma(c) * (1 - b.alpha) + b.card[i] * b.alpha)));
+  return b.lightText ? Math.max(luminanceOf(lin), under) <= b.max : Math.min(luminanceOf(lin), under) >= b.min;
+}
+/** The colour of this OKLab lightness and hue with as much chroma as sRGB shows, moved in lightness to the bound: the
+ * lightness is searched by halving (darker for light text, lighter for dark text), not stepped. */
+function fitColour(L, hue, chroma, b) {
+  const at = (l) => {
+    let lo = 0, hi = chroma;
+    for (let j = 0; j < 14; j++) { const mid = (lo + hi) / 2; if (inGamut(oklabToLinear(l, mid * Math.cos(hue), mid * Math.sin(hue)))) lo = mid; else hi = mid; }
+    return [l, lo * Math.cos(hue), lo * Math.sin(hue)];
+  };
+  let lab = at(L);
+  if (keepsBound(oklabToLinear(...lab), b)) return lab;
+  let ok = b.lightText ? 0 : 1, bad = L; // ok always keeps the bound (black, or white)
+  lab = at(ok);
+  for (let i = 0; i < 12; i++) {
+    const mid = (ok + bad) / 2, candidate = at(mid);
+    if (keepsBound(oklabToLinear(...candidate), b)) { ok = mid; lab = candidate; } else bad = mid;
+  }
+  return lab;
+}
+const labDistance = (p, q) => 0.5 * (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+let paletteOf = { src: '', colours: null };
+/** Up to four OKLab colours that describe the cover, most important first; null when it cannot be read. */
+function albumPalette(img) {
+  const src = img.currentSrc || img.src;
+  if (paletteOf.src === src) return paletteOf.colours;
+  let colours = null;
+  try {
+    const n = 24, c = document.createElement('canvas');
+    c.width = c.height = n;
+    const g = c.getContext('2d', { willReadFrequently: true }); // read back on the CPU: a GPU readback cost ~9 ms there
+    g.drawImage(img, 0, 0, n, n);
+    const d = g.getImageData(0, 0, n, n).data, points = [];
+    for (let i = 0; i < d.length; i += 4) {
+      const lab = linearToOklab(toLinear(d[i] / 255), toLinear(d[i + 1] / 255), toLinear(d[i + 2] / 255));
+      let w = 0.15 + Math.min(Math.hypot(lab[1], lab[2]), 0.3) * 6; // colourful pixels say more about the mood
+      if (lab[0] < 0.12 || lab[0] > 0.97) w *= 0.3; // near-black and near-white ones less
+      points.push([lab, w]);
+    }
+    const centres = [points.reduce((best, p) => (p[1] > best[1] ? p : best))[0]];
+    while (centres.length < 5) centres.push(points.reduce((best, p) => {
+      const score = p[1] * Math.min(...centres.map((k) => labDistance(p[0], k)));
+      return score > best[0] ? [score, p[0]] : best;
+    }, [-1, null])[1]);
+    let sums = [];
+    for (let it = 0; it < 10; it++) {
+      sums = centres.map(() => [0, 0, 0, 0]);
+      for (const [lab, w] of points) {
+        let best = 0;
+        for (let k = 1; k < centres.length; k++) if (labDistance(lab, centres[k]) < labDistance(lab, centres[best])) best = k;
+        const s = sums[best]; s[0] += lab[0] * w; s[1] += lab[1] * w; s[2] += lab[2] * w; s[3] += w;
+      }
+      sums.forEach((s, k) => { if (s[3]) centres[k] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]]; });
+    }
+    const merged = [];
+    centres.map((k, i) => [k, sums[i][3]]).filter(([, w]) => w).sort((x, y) => y[1] - x[1])
+      .forEach(([k]) => { if (merged.every((m) => labDistance(k, m) > 0.0025)) merged.push(k); });
+    const colourful = merged.filter((k) => Math.hypot(k[1], k[2]) > 0.035);
+    colours = (colourful.length ? colourful : merged).slice(0, 4);
+  } catch (_) { colours = null; } // a cover from another origin without CORS taints the canvas: the glow stays subtle
+  paletteOf = { src, colours };
+  return colours;
+}
+const cssRgb = (lab, alpha = 1) => {
+  const [r, g, b] = oklabToLinear(...lab).map((v) => Math.round(toGamma(v) * 255));
+  return alpha === 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
+const hueOf = (lab) => Math.atan2(lab[2], lab[1]);
+const chromaOf = (lab) => Math.hypot(lab[1], lab[2]);
+/** The page background for these cover colours: soft glows, Immersive also on a base of the main colour. */
+function albumBackground(colours, level, b) {
+  const lightness = b.lightText ? [0.45, 0.42, 0.39, 0.43] : [0.86, 0.89, 0.92, 0.88];
+  const glows = colours.map((k, i) => fitColour(lightness[i], hueOf(k), chromaOf(k) > 0.035 ? Math.min(Math.max(chromaOf(k) * 1.35, 0.07), 0.22) : chromaOf(k), b));
+  const first = glows[0];
+  while (glows.length < 3) glows.push(fitColour(first[0] + (b.lightText ? -0.05 : 0.03) * glows.length, hueOf(first), chromaOf(first) * 0.8, b));
+  const strength = level === 'immersive' ? 1 : 0.6;
+  const layers = glows.map((k, i) => {
+    const [x, y, w, h] = TINT_GLOWS[i];
+    return `radial-gradient(ellipse ${w}% ${h}% at ${x}% ${y}%, ${cssRgb(k, strength)} 0%, ${cssRgb(k, strength * 0.55)} 40%, ${cssRgb(k, 0)} 100%)`;
+  });
+  if (level === 'immersive') layers.push(cssRgb(fitColour(b.lightText ? 0.10 : 0.97, hueOf(first), chromaOf(first) * 0.7, b)));
+  return layers.join(', ');
+}
+/** The accent (--ambient: the source label, rings, the page dots) over these colours: the main colour's hue, as light
+ * (or dark, on light colours) as it needs to read on them. The average colour can be the background's own hue. */
+function albumAccent(colours, b) {
+  const k = colours[0], c = Math.min(chromaOf(k), 0.12);
+  const lab = [b.lightText ? 0.8 : 0.42, c * Math.cos(hueOf(k)), c * Math.sin(hueOf(k))];
+  return oklabToLinear(...lab).map((v) => Math.round(toGamma(v) * 255)).join(', ');
+}
+// tintFront: the layer on screen; tintCss: the background last set (on the other layer until it fades in), tintShown: the
+// one faded in; tintColours: the cover colours behind them, kept to fit again while a next cover is awaited
+let tintLayers = null, tintFront = 0, tintCss = '', tintShown = '', tintAccent = '', tintColours = null;
+let tintWork = 0, tintHold = 0;
+// A new song reaches the panel a moment before its cover, and the media widget clears the cover in between: the colours
+// and their accent wait this long for the next cover, so a song change goes from one cover's colours straight to the
+// next instead of through the theme's accent. Without a new cover by then (the music stopped), they fade to the theme.
+const TINT_HOLD_MS = 3000;
+/** Crossfades to this background ('' = none): the fade starts two frames after it is set, without forcing a layout. It is
+ * always set on the hidden layer, so a newer one set before a fade starts never repaints the colours on screen. A fade
+ * that newer work (a page change) cancelled before it started starts again when that work asks for the same one. */
+function showTint(css, work) {
+  if (css !== tintCss) {
+    tintCss = css;
+    if (!tintLayers) {
+      const box = document.createElement('div');
+      box.className = 'album-tint';
+      box.setAttribute('aria-hidden', 'true');
+      tintLayers = [document.createElement('div'), document.createElement('div')];
+      tintLayers.forEach((l) => { l.className = 'at-layer'; box.append(l); });
+      document.body.prepend(box); // before a wallpaper, which stays on top (applyWallpaper() puts a new one after it)
+    }
+    tintLayers[1 - tintFront].style.background = css || 'none';
+  } else if (css === tintShown) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (work !== tintWork) return;
+    tintShown = css;
+    tintFront = 1 - tintFront;
+    document.body.classList.toggle('album-tint-on', !!css);
+    tintLayers[tintFront].classList.toggle('on', !!css);
+    tintLayers[1 - tintFront].classList.remove('on');
+  }));
+}
+/** Draws the colours of this cover for the page on screen (none below Vivid, or without a cover), crossfading. The
+ * colours are worked out in a task after the cover's own load, so the new cover is painted first (on a small phone the
+ * work and a forced layout each cost tens of ms in the cover's own frame). A newer cover or page change supersedes one
+ * still pending. */
+function setAlbumArt(img) {
+  const level = shownTint();
+  const vivid = level === 'vivid' || level === 'immersive';
+  const work = ++tintWork; // first: a task still pending for an earlier cover or level must not draw any more
+  if (!vivid && tintAccent) { tintAccent = ''; setAmbient(currentArtColor); } // below Vivid: Subtle's average, or Off's accent
+  if (!vivid && !tintLayers) return;
+  // the cover went away: keep its colours, and their accent (setAmbient() has just put the theme's back), for
+  // TINT_HOLD_MS from when it went; a page change meanwhile does not start the wait again
+  const held = vivid && !img && !!tintColours;
+  if (held) {
+    if (tintAccent) document.documentElement.style.setProperty('--ambient', tintAccent);
+    if (!tintHold) tintHold = setTimeout(() => {
+      tintHold = 0;
+      tintColours = null;
+      tintAccent = '';
+      setAmbient(currentArtColor);
+      showTint('', ++tintWork);
+    }, TINT_HOLD_MS);
+  } else {
+    clearTimeout(tintHold);
+    tintHold = 0;
+  }
+  setTimeout(() => {
+    if (work !== tintWork) return;
+    // at Vivid or Immersive, a cover still loading (the media widget loads the next one into the same <img>) would read
+    // as black: the colours on screen stay, and its load brings it here again. Below Vivid they go at once.
+    if (vivid && img && !(img.complete && img.naturalWidth)) return;
+    // held colours are fitted again: the page's level or the theme may have changed meanwhile
+    const colours = vivid ? (img ? albumPalette(img) : tintColours) : null;
+    const bounds = colours?.length ? tintBounds() : null;
+    const css = bounds ? albumBackground(colours, level, bounds) : '';
+    tintColours = css ? colours : null;
+    tintAccent = css ? albumAccent(colours, bounds) : '';
+    if (tintAccent) document.documentElement.style.setProperty('--ambient', tintAccent); // after setAmbient()'s average
+    showTint(css, work);
+  }, 0);
+}
+/** The page on screen changed (or its settings did): its tint level, with the glow and the colours that go with it. */
+export function syncArtTint() {
+  const was = artTint;
+  artTint = shownTint() !== 'off';
+  if (was !== artTint) setAmbient(artTint ? currentArtColor : null);
+  setAlbumArt(currentArtImg);
+}
+
 /** The empty media card. A function, not a constant: its texts are translated when the widget is built. */
 export const mediaHtml = () => `
   <div class="m-head-actions">
@@ -1695,6 +1960,7 @@ export const mediaHtml = () => `
     <div class="art-wrap"><img class="art" alt=""><div class="art-ph">♪</div></div>
     <div class="m-text"><div class="m-app"><span class="m-source-icon" aria-hidden="true"></span><span class="m-app-name">Media</span></div><div class="m-title">${t('w.nothingPlaying')}</div><div class="m-artist">${t('w.startOnPc')}</div></div>
   </div>
+  <div class="m-lyric" hidden></div>
   <div class="m-progress"><div class="bar" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0"><div class="fill"></div><div class="scrub-tip" aria-hidden="true">0:00</div></div><div class="times"><span class="m-pos">0:00</span><span class="m-dur">0:00</span></div></div>
   <div class="m-controls">
     <button class="ic" data-media="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
@@ -1725,8 +1991,11 @@ export const Q_STYLE = {
   ollama: { color: '#a5b4fc', light: '#4338ca', logo: '◉' },
   zai: { color: '#4ade80', light: '#166534', logo: '◇' },
   minimax: { color: '#f472b6', light: '#831843', logo: '◆' },
+  opencodego: { color: '#5eead4', light: '#115e59', logo: '◈' },
+  kimi: { color: '#f0abfc', light: '#86198f', logo: '◐' },
   cline: { color: '#7dd3fc', light: '#075985', logo: '⬡' },
   vibe: { color: '#9b59b6', light: '#6c3483', logo: '◇' },
+  kiro: { color: '#a78bfa', light: '#5b21b6', logo: 'ᗣ' },
 };
 
 export function fmtReset(ts) {
@@ -2091,11 +2360,13 @@ export function handleNotify(d) {
   // the computer's summary of notifications held back by its burst limit, in this phone's language
   if (d.source === 'computer' && Number.isInteger(d.more) && d.more > 0 && typeof d.app === 'string')
     d = { ...d, title: t('computerNotifications.more', { n: d.more, app: d.app }) };
-  toast(d.text || '', level, d.title || '', d.seconds || 5);
+  // only the computer's own notifications carry a picture; a webhook's is not kept, so saved notes stay small
+  const picture = d.source === 'computer' ? d.icon : null;
+  toast(d.text || '', level, d.title || '', d.seconds || 5, null, notePic(picture, 'n-pic toast-pic'));
   if (d.vibrate !== false) buzz(level === 'err' ? '0,90,90,90,90,160' : '0,70,110,70');
   const isComputer = d.source === 'computer';
   const note = { title: d.title || '', text: d.text || '', level: d.level || 'info', at: Date.now() };
-  if (isComputer) note.transient = true;
+  if (isComputer) { note.transient = true; if (notePic(picture)) note.icon = picture; }
   D.notes.unshift(note);
   // up to 30 saved notes and, apart from them, up to 30 of the computer's session-only ones
   const result = [];
@@ -2244,7 +2515,12 @@ export function renderApproval() {
   // the card wears the agent's own glyph: OpenCode's diamond (as on the sessions widget), Codex's circle, Claude's asterisk, Vibe's star
   $('apLogo').textContent = sourceKind === 'opencode' ? '◈' : sourceKind === 'codex' ? '◎' : sourceKind === 'claude' ? '✳' : sourceKind === 'vibe' ? '✦' : sourceKind === 'workbuddy' ? '❖' : '◆';
   $('apLogo').className = `ap-logo ${sourceKind}`;
-  $('apSource').textContent = source;
+  // Claude Code on another machine: the machine's name (from the key it asked with, set on the PC) and a remote mark,
+  // so a request from a server never reads as one from this PC
+  const machine = typeof a.machine === 'string' && a.machine ? a.machine : '';
+  $('apSource').textContent = machine ? `${source} · ${machine}` : source;
+  $('apRemote').textContent = machine ? t('panel.remote') : '';
+  $('apRemote').hidden = !machine;
   $('apProject').textContent = a.project || a.session || '';
   // a long path keeps its end, which tells projects apart; the whole path is in the title
   $('apCwd').textContent = (a.cwd || '').length > 140 ? '…' + a.cwd.slice(-139) : (a.cwd || '');
@@ -2564,7 +2840,7 @@ export function handleEvent(e) {
   else if (e.kind === 'reload') location.reload();
 }
 
-export const WIDGET_ICONS = { equalizer: '🎚️', phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', octoprint: '🖨️', websites: '🌐', trello: '🗂️', mail: '✉️', jellyfin: '🎬', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', 'audio-devices': '🎧', clipboard: '📋', 'computer-time': '⌛', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙', 'hermes-office': '☿',
+export const WIDGET_ICONS = { equalizer: '🎚️', phoneapps: '📱', camera: '📹', dictate: '🎙️', spectrum: '📶', 'app-console': '🎛️', discord: '💬', 'discord-bar': '🔊', 'discord-chat': '🗨️', 'discord-pings': '📣', steam: '👥', 'steam-activity': '🔔', slack: '💼', bambu: '🖨️', klipper: '🖨️', octoprint: '🖨️', websites: '🌐', trello: '🗂️', mail: '✉️', jellyfin: '🎬', rules: '⚡', chargecare: '🔋', nextup: '⏭️', moon: '🌙', wordclock: '🔤', clock: '🕒', weather: '⛅', forecast: '🌦️', media: '🎵', 'audio-devices': '🎧', clipboard: '📋', 'computer-time': '⌛', lyrics: '🎤', stat: '📈', gauge: '⏲️', chart: '📊', meters: '💾', gpu: '🎮', games: '🕹️', quotas: '✳️', sessions: '🤖', 'llama-swap': '🦙', 'hermes-office': '☿',
   github: '🐙', gitea: '🍵', 'github-stars': '⭐', processes: '⚙️', shortcuts: '🎛️', button: '🔘', worldclock: '🌍', calendar: '📅', pomodoro: '🍅', focushistory: '📈', countdown: '⏳', note: '📝', command: '💻', 'ha-voice': '🎙️',
   push: '📡', mqtt: '🛰️', inbox: '📬', label: '🔤', analog: '🕰️', progress: '📆', stopwatch: '⏱️', timer: '⏲️', alarm: '⏰', counter: '🔢', pet: '💧', breathe: '🫁', quote: '💬',
   checklist: '✅', battery: '🔋', topprocs: '🔥', quotaring: '🎯', volume: '🔊', sun: '🌅', air: '🍃', 'prayer-times': '🕌', hackernews: '📰', hadash: '🏡', feeds: '🗞️', photos: '🖼️', exchange: '💱', crypto: '🪙', image: '🖼️', pcswitch: '🖥️', pagebuttons: '🧭', 'plex-queue': '🎛️', 'phone-queue': '🎛️', 'plex-playlists': '🎶', 'spotify-library': '🎶' };
@@ -2622,7 +2898,7 @@ export function buildLayout() {
   // addresses to try, looked up again on the computer every few minutes, are read on each check), and the two
   // WorkBuddy switches that decide whether the sessions widget builds its light.
   const key = JSON.stringify([next, cfg.display?.theme, cfg.shortcuts, cfg.homeAssistant?.url, cfg.display?.showSeconds, cfg.display?.hour12, h12, cfg.display?.appearance, cfg.workBuddy?.sessions, cfg.workBuddy?.showProgress, cfg.plugins, viewport.cols, viewport.rows, designed.cols, designed.rows, portrait, I18n?.getLang()]);
-  if (key === layoutKey) { repaintWidgets(theme); return; }
+  if (key === layoutKey) { repaintWidgets(theme); cardEditCheck(); return; }
   layoutKey = key;
   paintedTheme = theme;
   lastHour12 = h12;
@@ -2657,6 +2933,7 @@ export function buildLayout() {
       const box = h('div', `w w-${typeClass(w.type)}${def.bare ? ' bare' : ' card'}`);
       const appearance = PhoneBoxAppearance.resolve(cfg.display?.appearance, p.appearance, w.appearance);
       box.style.gridArea = `${at.y + 1} / ${at.x + 1} / span ${at.h} / span ${at.w}`;
+      box.dataset.wid = w.id; // card-edit.js finds the saved widget by it
       grid.appendChild(box);
       const ctx = { page: p, w, o: w.options || {}, box, appearance, at, reflow: () => reflowPage(pi) };
       let inst;
@@ -2706,6 +2983,7 @@ export function buildLayout() {
   curPage = -1;
   goPage(idx, true);
   requestAnimationFrame(() => setActive(true));
+  cardEditRebuilt();
 }
 
 export function activeSet() {
@@ -3048,7 +3326,9 @@ export function buildDots() {
 
 /** A widget that hides itself (box.hidden, like the Discord bar outside a voice channel) gives its cells away: the
  *  widgets right below it whose columns lie within its own grow up into its rows; with none below, the ones right above
- *  grow down. Shown again, all go back to their own cells (every call starts again from each widget's own place). */
+ *  grow down. A widget with a "Give its space to" option (Lyrics, Notifications, Agenda, Next up) can name a side instead:
+ *  the widgets right beside it whose rows lie within its own then grow sideways into its columns. Shown again, all go
+ *  back to their own cells (every call starts again from each widget's own place). */
 export function reflowPage(pi) {
   const items = mounted.filter((m) => m.pi === pi);
   const area = new Map(items.map((m) => [m, { ...m.ctx.at }]));
@@ -3061,15 +3341,29 @@ export function reflowPage(pi) {
     left = left.filter((gone) => {
       const g = gone.ctx.at;
       const inside = (a) => a.x >= g.x && a.x + a.w <= g.x + g.w;
-      const below = shown.filter((m) => inside(area.get(m)) && area.get(m).y === g.y + g.h);
-      const above = shown.filter((m) => inside(area.get(m)) && area.get(m).y + area.get(m).h === g.y);
-      for (const m of below.length ? below : above) {
-        const a = area.get(m);
-        if (below.length) a.y = g.y;
-        a.h += g.h;
+      const rowsInside = (a) => a.y >= g.y && a.y + a.h <= g.y + g.h;
+      const at = (m) => area.get(m);
+      const sides = {
+        below: shown.filter((m) => inside(at(m)) && at(m).y === g.y + g.h),
+        above: shown.filter((m) => inside(at(m)) && at(m).y + at(m).h === g.y),
+        before: shown.filter((m) => rowsInside(at(m)) && at(m).x + at(m).w === g.x), // the grid is left to right in every language
+        after: shown.filter((m) => rowsInside(at(m)) && at(m).x === g.x + g.w),
+      };
+      const give = gone.ctx.o?.giveTo;
+      const order = give === 'left' || give === 'right'
+        ? [give === 'left' ? 'before' : 'after', 'below', 'above']
+        : ['below', 'above'];
+      const side = order.find((k) => sides[k].length);
+      if (!side) return true;
+      for (const m of sides[side]) {
+        const a = at(m);
+        if (side === 'below') { a.y = g.y; a.h += g.h; }
+        else if (side === 'above') a.h += g.h;
+        else if (side === 'after') { a.x = g.x; a.w += g.w; }
+        else a.w += g.w;
       }
-      if (below.length || above.length) { moved = true; return false; }
-      return true;
+      moved = true;
+      return false;
     });
   }
   for (const m of items) { const a = area.get(m); m.ctx.box.style.gridArea = `${a.y + 1} / ${a.x + 1} / span ${a.h} / span ${a.w}`; }
@@ -3610,6 +3904,7 @@ export function onScroll() {
   updateDots();
   flashTitle();
   setActive();
+  syncArtTint(); // a page may have its own album art tint
   if (sheet) closeSheet();
   if (pageOf('procs')) loadProcs();
   watchMedia(true);
@@ -4127,6 +4422,7 @@ document.addEventListener('keydown', (e) => {
     if (closeSessionDetails()) { e.preventDefault(); return; }
     if (closeCameraView()) { e.preventDefault(); return; }
     if (sheet) { e.preventDefault(); closeSheet(); return; }
+    if (cardEditActive()) { e.preventDefault(); exitCardEdit(); return; }
     $('overview').hidden ? openOverview() : closeOverview();
     return;
   }
@@ -4170,6 +4466,7 @@ document.addEventListener('wheel', (e) => {
 }, { passive: true });
 window.onAndroidBack = () => {
   if (!$('approval').hidden) return; // answer it (or let it time out); Back must not dismiss a permission prompt
+  if (cardEditActive()) { exitCardEdit(); return; }
   if (aodOn && nightOn) { aodKey(true); return; }
   const noteEdit = document.querySelector('.note-edit');
   if (noteEdit) { (noteEdit.close || noteEdit.remove).call(noteEdit); return; }
@@ -4678,7 +4975,9 @@ function applyWallpaper(w = {}) {
     el = document.createElement('div');
     el.id = 'wallpaper';
     el.setAttribute('aria-hidden', 'true');
-    document.body.prepend(el);
+    // after the album art tint (#1802), so the wallpaper stays on top of it whichever came first
+    const tint = document.querySelector('body > .album-tint');
+    if (tint) tint.after(el); else document.body.prepend(el);
   }
   const num = (v, def, max) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(max, Math.max(0, +v)) : def);
   el.style.setProperty('--wp-dim', String(num(w.dim, 45, 90) / 100));
@@ -4795,7 +5094,11 @@ function repaintWidgets(theme) {
   setActive();
 }
 function systemThemeChanged() {
-  if (cfg.display?.theme === 'system') repaintWidgets(applyTheme());
+  if (cfg.display?.theme !== 'system') return;
+  const before = document.body.dataset.theme, name = applyTheme();
+  // the album art colours are fitted to the theme's text colour: work them out again for the new one
+  if (name !== before) { tintBoundsOf = null; setAlbumArt(currentArtImg); }
+  repaintWidgets(name);
 }
 window.onAndroidTheme = systemThemeChanged;
 if (lightQuery?.addEventListener) lightQuery.addEventListener('change', systemThemeChanged);
@@ -4827,8 +5130,11 @@ export function applyDisplay() {
   const beforeTint = artTint;
   DEFAULT_AMBIENT = accent || (theme === 'instrument' ? '255, 106, 43' : theme === 'terminal' ? '51, 255, 102' : '45, 212, 191');
   document.documentElement.style.setProperty('--accent', `rgb(${DEFAULT_AMBIENT})`);
-  artTint = d.artTint !== false;
+  displayTint = tintLevel(d.artTint);
+  tintBoundsOf = null; // the theme may have changed its text colours: read them again
+  artTint = shownTint() !== 'off';
   if (before !== DEFAULT_AMBIENT || beforeTint !== artTint || !artTint) setAmbient(artTint ? currentArtColor : null);
+  setAlbumArt(currentArtImg); // the level or the theme (its text colour) may have changed
   applyWallpaper(d.wallpaper);
   applyCustomFont();
   const fill = d.widgetFill ?? 100;
@@ -5273,6 +5579,7 @@ if (!PREVIEW && bridge?.battery) {
 }
 
 if (BROWSER) startBrowserPanel({ api: API, headers: PANEL_HEADERS, t });
+startCardEdit();
 
 // index.html's boot watchdog waits for this: reaching the end of the module means the panel got through its first
 // render, so a throw anywhere above shows up as a message there instead of a black screen.
