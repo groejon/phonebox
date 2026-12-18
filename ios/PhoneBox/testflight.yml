@@ -1,8 +1,9 @@
-# XcodeGen overlay for the TestFlight build (.github/workflows/ios-testflight.yml).
-# It leaves project.yml as it is and only replaces what a signed upload from another
-# Apple Developer team needs: that team and a bundle identifier the team owns.
+# XcodeGen overlay for the TestFlight build (codemagic.yaml at the repository root).
+# It leaves project.yml as it is and only replaces the bundle identifier with one the
+# publishing Apple Developer team owns. Codemagic sets the team and the provisioning
+# profile itself (xcode-project use-profiles).
 #
-#   IOS_BUNDLE_ID=… APPLE_TEAM_ID=… xcodegen generate --spec testflight.yml
+#   IOS_BUNDLE_ID=… xcodegen generate --spec testflight.yml
 include:
   - project.yml
 
@@ -11,4 +12,3 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${IOS_BUNDLE_ID}
-        DEVELOPMENT_TEAM: ${APPLE_TEAM_ID}

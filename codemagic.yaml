@@ -1,0 +1,89 @@
+# Codemagic: builds the iOS app, signs it and uploads it to TestFlight.
+#
+# Runs for every push to the ios-release branch that touches the iOS app, the panel
+# assets or this file. Everything else in this repository is built by GitHub Actions.
+#
+# Codemagic needs:
+#   - the App Store Connect API key integration named under `integrations` below
+#     (Team settings → Integrations → Developer Portal)
+#   - the variable group `phonebox_ios` with the secret CERTIFICATE_PRIVATE_KEY, an RSA
+#     private key in PEM form. The distribution certificate is created from it, so
+#     keep using the same key.
+# The bundle identifier must be registered and have an app record in App Store Connect.
+
+workflows:
+  ios-testflight:
+    name: iOS TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      groups:
+        - phonebox_ios
+      vars:
+        IOS_BUNDLE_ID: org.groetecke.phonebox
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: ios-release
+          include: true
+          source: true
+      cancel_previous_builds: true
+    when:
+      changeset:
+        includes:
+          - "ios/"
+          - "android/app/src/main/assets/www/"
+          - "codemagic.yaml"
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Pairing and proxy unit tests
+        script: swift test --package-path ios/PhoneBox/PhoneBoxKit
+      - name: Remove the alpha channel from the app icons
+        # App Store Connect rejects an app icon that has an alpha channel (ITMS-90717).
+        script: |
+          set -eu
+          cd ios/PhoneBox/PhoneBox/Assets.xcassets/AppIcon.appiconset
+          for icon in *.png; do
+            sips -s format jpeg -s formatOptions 100 "$icon" --out /tmp/icon.jpg >/dev/null
+            sips -s format png /tmp/icon.jpg --out "$icon" >/dev/null
+          done
+          sips -g hasAlpha AppIcon-1024.png | grep -q "hasAlpha: no"
+      - name: Generate the Xcode project
+        script: |
+          set -eu
+          cd ios/PhoneBox
+          xcodegen generate --spec testflight.yml
+          # project.yml writes a fixed build number into Info.plist; every upload needs a new one.
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER}" Support/Info.plist
+          actual="$(xcodebuild -project PhoneBox.xcodeproj -scheme PhoneBox -configuration Release \
+            -showBuildSettings 2>/dev/null | awk '$1 == "PRODUCT_BUNDLE_IDENTIFIER" { print $3; exit }')"
+          if [ "$actual" != "$IOS_BUNDLE_ID" ]; then
+            echo "The project builds '$actual', expected '$IOS_BUNDLE_ID'" >&2
+            exit 1
+          fi
+      - name: Fetch the signing files
+        script: |
+          set -eu
+          keychain initialize
+          app-store-connect fetch-signing-files "$IOS_BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+          xcode-project use-profiles --project ios/PhoneBox/PhoneBox.xcodeproj
+      - name: Build the ipa
+        script: |
+          set -eu
+          xcode-project build-ipa \
+            --project ios/PhoneBox/PhoneBox.xcodeproj \
+            --scheme PhoneBox \
+            --config Release
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
